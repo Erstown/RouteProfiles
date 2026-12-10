@@ -16,6 +16,7 @@ endef
 define Package/luci-app-awg-route-manager/postinst
 #!/bin/sh
 if [ -z "$${IPKG_INSTROOT}" ]; then
+	chmod 755 /usr/sbin/awg-route-manager 2>/dev/null || true
 	/etc/init.d/rpcd restart 2>/dev/null || true
 	/etc/init.d/uhttpd restart 2>/dev/null || true
 fi
