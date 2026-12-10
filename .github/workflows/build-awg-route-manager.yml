@@ -50,6 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           cp -a upstream/route-profiles route-profiles
+          cp -a applications/luci-app-awg-route-manager ./luci-app-awg-route-manager
           mkdir -p route-profiles/prebuilt
           install -m 0755             upstream/route-profiles/geoextract/target/aarch64-unknown-linux-musl/release/route-profiles-geoextract             route-profiles/prebuilt/route-profiles-geoextract
           test -x route-profiles/prebuilt/route-profiles-geoextract
