@@ -1,0 +1,58 @@
+name: Build AWG Route Manager APK
+
+on:
+  push:
+    branches:
+      - awg-route-manager
+    paths:
+      - "awg-route-manager/**"
+      - "luci-app-awg-route-manager/**"
+      - ".github/workflows/build-awg-route-manager.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: OpenWrt 25.12.6 / aarch64_cortex-a53
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get repository
+        uses: actions/checkout@v4
+
+      - name: Verify package source
+        run: |
+          set -euo pipefail
+          test -f luci-app-awg-route-manager/Makefile
+          test -f luci-app-awg-route-manager/root/etc/config/awg-route-manager
+          test -f luci-app-awg-route-manager/root/usr/sbin/awg-route-manager
+          grep -q 'LUCI_PKGARCH:=all' luci-app-awg-route-manager/Makefile
+          grep -q 'sha256sum' luci-app-awg-route-manager/root/usr/sbin/awg-route-manager
+
+      - name: Build APK with OpenWrt 25.12.6 SDK
+        uses: openwrt/gh-action-sdk@v9
+        env:
+          ARCH: aarch64_cortex-a53-25.12.6
+          FEEDNAME: awgroutemanager
+          PACKAGES: luci-app-awg-route-manager
+          NO_REFRESH_CHECK: 1
+          NO_SHFMT_CHECK: 1
+          V: s
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find bin/packages -type f -name 'luci-app-awg-route-manager-*.apk' -exec cp -v {} dist/ \;
+          test -n "$(find dist -type f -name '*.apk' -print -quit)"
+          file dist/*.apk
+          sha256sum dist/*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: awg-route-manager-openwrt-25.12.6-aarch64_cortex-a53
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
