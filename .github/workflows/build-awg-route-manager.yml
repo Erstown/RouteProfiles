@@ -37,7 +37,7 @@ jobs:
           python3 patch_routeprofiles.py
           python3 patch_awg_routeprofiles.py
           test -f upstream/route-profiles/Makefile
-          grep -q 'PKG_VERSION:=2.4.1' upstream/route-profiles/Makefile
+          grep -q 'PKG_VERSION:=2.4.2' upstream/route-profiles/Makefile
           grep -q '+dnsmasq-full' upstream/route-profiles/Makefile
 
       - name: Cross-compile geoextract for aarch64 musl
