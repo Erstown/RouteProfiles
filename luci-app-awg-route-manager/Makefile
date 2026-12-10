@@ -26,7 +26,7 @@ endef
 
 define Package/luci-app-awg-route-manager/postinst
 #!/bin/sh
-if [ -z "${IPKG_INSTROOT}" ]; then
+if [ -z "$${IPKG_INSTROOT}" ]; then
 	/etc/init.d/rpcd restart 2>/dev/null || true
 	/etc/init.d/uhttpd restart 2>/dev/null || true
 fi
@@ -35,7 +35,7 @@ endef
 
 define Package/luci-app-awg-route-manager/prerm
 #!/bin/sh
-if [ -z "${IPKG_INSTROOT}" ]; then
+if [ -z "$${IPKG_INSTROOT}" ]; then
 	/etc/init.d/route-profiles disable 2>/dev/null || true
 	/usr/bin/route-profiles teardown >/dev/null 2>&1 || true
 	if [ -f /etc/crontabs/root ]; then
