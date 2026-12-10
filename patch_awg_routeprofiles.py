@@ -25,5 +25,13 @@ text, count = pattern.subn(replacement, text, count=1)
 if count != 1:
     raise SystemExit("Could not safely patch RouteProfiles postinst")
 
+# Hide the upstream RouteProfiles LuCI page: AWG Route Manager is the single
+# user-facing interface; RouteProfiles remains the routing engine underneath.
+text = "\\n".join(
+    line for line in text.splitlines()
+    if "luci-routeprofiles.json" not in line
+    and "routeprofiles.js" not in line
+) + "\\n"
+
 makefile.write_text(text)
-print("Disabled automatic DIRECT activation; AWG Route Manager will activate routing after explicit apply.")
+print("Disabled automatic DIRECT activation and hid the duplicate upstream UI.")
