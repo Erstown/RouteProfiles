@@ -215,30 +215,30 @@ EOF
 	make_exception_manifest
 	list_count="$(wc -l < "$TMP_DIR/categories" | tr -d ' ')"
 	exception_count="$(wc -l < "$TMP_DIR/exceptions" | tr -d ' ')"
+	mkdir -p "$LIST_DIR"
+	if [ "$exception_count" -gt 0 ]; then
+		cp "$TMP_DIR/exceptions" "$LIST_DIR/custom-direct.lst.tmp"
+		mv "$LIST_DIR/custom-direct.lst.tmp" "$LIST_DIR/custom-direct.lst"
+	else
+		rm -f "$LIST_DIR/custom-direct.lst"
+	fi
 	if [ "$list_count" -gt 0 ] || [ "$exception_count" -gt 0 ]; then
 		cat >> "$tmp" <<'EOF'
 [selective.runetfreedom]
 enabled = true
 device = "wan"
+lists = [
 EOF
+		while IFS='|' read -r kind name section; do
+			[ -n "$section" ] || continue
+			list_file="$LIST_DIR/$section.txt"
+			[ -s "$list_file" ] || fail "список $kind:$name не найден; сначала обновите геоданные"
+			printf '  "%s",\n' "$list_file" >> "$tmp"
+		done < "$TMP_DIR/categories"
 		if [ "$exception_count" -gt 0 ]; then
-			printf 'domains = [\n' >> "$tmp"
-			while IFS= read -r value; do
-				[ -n "$value" ] || continue
-				printf '  "%s",\n' "$value" >> "$tmp"
-			done < "$TMP_DIR/exceptions"
-			printf ']\n' >> "$tmp"
+			printf '  "%s",\n' "$LIST_DIR/custom-direct.lst" >> "$tmp"
 		fi
-		if [ "$list_count" -gt 0 ]; then
-			printf 'lists = [\n' >> "$tmp"
-			while IFS='|' read -r kind name section; do
-				[ -n "$section" ] || continue
-				list_file="$LIST_DIR/$section.txt"
-				[ -s "$list_file" ] || fail "список $kind:$name не найден; сначала обновите геоданные"
-				printf '  "%s",\n' "$list_file" >> "$tmp"
-			done < "$TMP_DIR/categories"
-			printf ']\n' >> "$tmp"
-		fi
+		printf ']\n' >> "$tmp"
 	fi
 	mv "$tmp" "$PROFILE_FILE"
 	echo "Профиль подготовлен: $PROFILE_FILE"
