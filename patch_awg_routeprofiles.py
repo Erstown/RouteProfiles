@@ -27,7 +27,14 @@ if count != 1:
 
 # The manager supplies its own LuCI frontend. Keeping luci-base and rpcd-mod-file
 # on the routing engine creates a recursive Kconfig dependency in the SDK.
-text = re.sub(r"^\\s*DEPENDS:=.*$", "  DEPENDS:=+libuci +nftables +dnsmasq-full +ca-bundle", text, count=1, flags=re.M)
+lines = text.splitlines()
+for index, line in enumerate(lines):
+    if line.lstrip().startswith("DEPENDS:="):
+        lines[index] = "  DEPENDS:=+libuci +nftables +dnsmasq-full +ca-bundle"
+        break
+else:
+    raise SystemExit("Could not locate RouteProfiles package dependencies")
+text = "\n".join(lines) + "\n"
 # Hide the upstream RouteProfiles LuCI page: AWG Route Manager is the single
 # user-facing interface; RouteProfiles remains the routing engine underneath.
 text = "\n".join(
