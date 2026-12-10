@@ -5,7 +5,9 @@ from pathlib import Path
 root = Path("upstream/route-profiles")
 makefile = root / "Makefile"
 s = makefile.read_text()
+s = s.replace("PKG_VERSION:=2.4.0", "PKG_VERSION:=2.4.1")
 s = s.replace("PKG_RELEASE:=1", "PKG_RELEASE:=2")
+s = s.replace("TITLE:=Route Profiles (TOML profile routing)", "TITLE:=Профили маршрутизации (TOML)")
 s = s.replace(
     "DEPENDS:=+libuci +nftables +dnsmasq-full +rpcd-mod-file +luci-base +ca-bundle",
     "DEPENDS:=+libuci +nftables +dnsmasq-full +rpcd-mod-file +luci-base +ca-bundle +uclient-fetch"
@@ -14,6 +16,7 @@ s = s.replace(
     "PREBUILT_GEOEXTRACT:=$(CURDIR)/prebuilt/route-profiles-geoextract",
     "PREBUILT_GEOEXTRACT:=$(CURDIR)/prebuilt/route-profiles-geoextract"
 )
+s = s.replace("Manage OpenWrt routing policy with TOML profiles (default DIRECT).", "Управление маршрутизацией OpenWrt с помощью TOML-профилей (по умолчанию DIRECT).")
 makefile.write_text(s)
 
 translations = {
