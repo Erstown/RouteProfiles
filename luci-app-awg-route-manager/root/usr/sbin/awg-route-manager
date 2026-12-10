@@ -1,11 +1,17 @@
 #!/bin/sh
-# AWG Route Manager: Russian LuCI wrapper around the RouteProfiles routing engine.
+# AWG Route Manager: LuCI wrapper around RouteProfiles + RunetFreedom DAT files.
+# Full DAT files are processed in /tmp; only selected text lists are kept on flash.
 set -eu
 
 CONFIG="awg-route-manager"
 PROFILE_ID="awg-route-manager"
 PROFILE_DIR="/etc/route-profiles/profiles"
 PROFILE_FILE="$PROFILE_DIR/$PROFILE_ID.toml"
+DATA_DIR="/etc/awg-route-manager"
+LIST_DIR="$DATA_DIR/lists"
+TMP_DIR="/tmp/awg-route-manager"
+GEO_URL="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat"
+IP_URL="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat"
 
 get_main() {
 	uci -q get "$CONFIG.main.$1" 2>/dev/null || true
@@ -32,6 +38,89 @@ validate_category() {
 	esac
 }
 
+category_sections() {
+	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=category$/\1/p"
+}
+
+make_manifest() {
+	manifest="$TMP_DIR/categories"
+	: > "$manifest"
+	for section in $(category_sections); do
+		kind="$(uci -q get "$CONFIG.$section.kind" || true)"
+		name="$(uci -q get "$CONFIG.$section.name" || true)"
+		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
+		route="$(uci -q get "$CONFIG.$section.route" || echo direct)"
+		[ "$enabled" = "1" ] || continue
+		[ "$route" = "direct" ] || continue
+		validate_category "$name" || fail "недопустимое имя категории: $name"
+		case "$kind" in
+			geosite|geoip) printf '%s|%s|%s\n' "$kind" "$name" "$section" >> "$manifest" ;;
+			*) fail "неизвестный тип геоданных: $kind" ;;
+		esac
+	done
+}
+
+fetch_verified() {
+	url="$1"
+	name="$2"
+	tmp="$TMP_DIR/$name"
+	sumfile="$TMP_DIR/$name.sha256sum"
+	uclient-fetch -q -O "$tmp" "$url"
+	uclient-fetch -q -O "$sumfile" "$url.sha256sum"
+	expected="$(awk 'NR==1 {print $1}' "$sumfile")"
+	case "$expected" in
+		*[!0-9a-fA-F]*|'') fail "некорректная контрольная сумма $name" ;;
+	esac
+	[ "${#expected}" -eq 64 ] || fail "некорректная длина SHA-256 для $name"
+	actual="$(sha256sum "$tmp" | awk '{print $1}')"
+	[ "$actual" = "$expected" ] || fail "SHA-256 не совпадает для $name"
+	echo "Проверка SHA-256 пройдена: $name"
+}
+
+update_lists() {
+	command -v route-profiles-geoextract >/dev/null 2>&1 || fail "не найден route-profiles-geoextract; проверьте установку route-profiles"
+	mkdir -p "$TMP_DIR" "$DATA_DIR"
+	chmod 700 "$TMP_DIR"
+	make_manifest
+	new_dir="$TMP_DIR/lists.new"
+	rm -rf "$new_dir"
+	mkdir -p "$new_dir"
+
+	for kind in geosite geoip; do
+		if grep -q "^$kind|" "$TMP_DIR/categories"; then
+			if [ "$kind" = "geosite" ]; then
+				fetch_verified "$GEO_URL" geosite.dat
+				dat="$TMP_DIR/geosite.dat"
+			else
+				fetch_verified "$IP_URL" geoip.dat
+				dat="$TMP_DIR/geoip.dat"
+			fi
+
+			while IFS='|' read -r entry_kind name section; do
+				[ "$entry_kind" = "$kind" ] || continue
+				out="$new_dir/$section.txt"
+				echo "Извлечение $kind:$name"
+				route-profiles-geoextract "$kind-dat" "$dat" "$name" > "$out.tmp" || fail "не удалось извлечь $kind:$name"
+				[ -s "$out.tmp" ] || fail "категория $kind:$name оказалась пустой"
+				sort -u "$out.tmp" > "$out"
+				rm -f "$out.tmp"
+				echo "  записано строк: $(wc -l < "$out" | tr -d ' ')"
+			done < "$TMP_DIR/categories"
+			rm -f "$dat" "$dat.sha256sum"
+		fi
+	done
+
+	old_dir="$TMP_DIR/lists.old"
+	rm -rf "$old_dir"
+	[ ! -d "$LIST_DIR" ] || mv "$LIST_DIR" "$old_dir"
+	if ! mv "$new_dir" "$LIST_DIR"; then
+		[ ! -d "$old_dir" ] || mv "$old_dir" "$LIST_DIR"
+		fail "не удалось заменить списки; предыдущая версия восстановлена"
+	fi
+	rm -rf "$old_dir"
+	echo "Списки RunetFreedom обновлены."
+}
+
 write_profile() {
 	awg="$(get_main awg_interface)"
 	[ -n "$awg" ] || fail "не указан интерфейс AmneziaWG в LuCI"
@@ -56,7 +145,7 @@ servers = ["1.1.1.1", "8.8.8.8"]
 EOF
 
 	direct_count=0
-	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=category$/\1/p" | while IFS= read -r section; do
+	for section in $(category_sections); do
 		kind="$(uci -q get "$CONFIG.$section.kind" || true)"
 		name="$(uci -q get "$CONFIG.$section.name" || true)"
 		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
@@ -64,11 +153,8 @@ EOF
 		[ "$enabled" = "1" ] || continue
 		[ "$route" = "direct" ] || continue
 		validate_category "$name" || fail "недопустимое имя категории: $name"
-		case "$kind" in
-			geosite) source="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat" ;;
-			geoip) source="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat" ;;
-			*) fail "неизвестный тип геоданных: $kind" ;;
-		esac
+		list_file="$LIST_DIR/$section.txt"
+		[ -s "$list_file" ] || fail "список $kind:$name не найден; сначала обновите геоданные"
 		if [ "$direct_count" -eq 0 ]; then
 			cat >> "$tmp" <<'EOF'
 [selective.runetfreedom]
@@ -77,12 +163,11 @@ device = "wan"
 lists = [
 EOF
 		fi
-		printf '  "%s:%s@%s",\n' "$kind" "$name" "$source" >> "$tmp"
+		printf '  "%s",\n' "$list_file" >> "$tmp"
 		direct_count=$((direct_count + 1))
 	done
 
-	# The while loop runs in a subshell; count actual generated list entries.
-	if grep -q '^\[selective.runetfreedom\]$' "$tmp"; then
+	if [ "$direct_count" -gt 0 ]; then
 		printf ']\n' >> "$tmp"
 	fi
 	mv "$tmp" "$PROFILE_FILE"
@@ -92,20 +177,33 @@ EOF
 case "${1:-}" in
 	apply)
 		check_conflicts
+		mkdir -p "$TMP_DIR"
+		make_manifest
+		need_update=0
+		while IFS='|' read -r kind name section; do
+			[ -n "$section" ] || continue
+			[ -s "$LIST_DIR/$section.txt" ] || need_update=1
+		done < "$TMP_DIR/categories"
+		[ "$need_update" -eq 0 ] || update_lists
 		write_profile
 		route-profiles apply "$PROFILE_FILE"
 		;;
 	update)
 		check_conflicts
-		route-profiles update
+		update_lists
+		write_profile
+		route-profiles apply "$PROFILE_FILE"
 		;;
 	status)
-		if command -v route-profiles >/dev/null 2>&1; then
-			route-profiles status
+		echo "AWG Route Manager"
+		echo "Сохранённые списки:"
+		if [ -d "$LIST_DIR" ]; then
+			ls -lh "$LIST_DIR" 2>/dev/null || true
 		else
-			echo "Движок route-profiles не установлен"
-			exit 1
+			echo "  пока нет"
 		fi
+		echo
+		route-profiles status
 		;;
 	*)
 		echo "Использование: $0 {apply|update|status}"
