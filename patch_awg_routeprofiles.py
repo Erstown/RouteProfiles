@@ -27,11 +27,11 @@ if count != 1:
 
 # Hide the upstream RouteProfiles LuCI page: AWG Route Manager is the single
 # user-facing interface; RouteProfiles remains the routing engine underneath.
-text = "\\n".join(
+text = "\n".join(
     line for line in text.splitlines()
     if "luci-routeprofiles.json" not in line
     and "routeprofiles.js" not in line
-) + "\\n"
+) + "\n"
 
 makefile.write_text(text)
 print("Disabled automatic DIRECT activation and hid the duplicate upstream UI.")
