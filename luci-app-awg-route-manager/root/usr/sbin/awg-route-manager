@@ -77,8 +77,18 @@ make_exception_manifest() {
 	for section in $(exception_sections); do
 		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
 		[ "$enabled" = "1" ] || continue
+		kind="$(uci -q get "$CONFIG.$section.kind" || echo domain)"
 		value="$(uci -q get "$CONFIG.$section.value" || true)"
 		validate_exception "$value" || fail "недопустимое значение исключения: $value"
+		case "$kind" in
+			domain)
+				case "$value" in *[!a-zA-Z0-9._-]*) fail "недопустимый домен: $value" ;; esac
+				;;
+			ip)
+				case "$value" in *[!0-9a-fA-F:./]*) fail "недопустимый IP/CIDR: $value" ;; esac
+				;;
+			*) fail "неизвестный тип исключения: $kind" ;;
+		esac
 		printf '%s\n' "$value" >> "$TMP_DIR/exceptions"
 	done
 }
