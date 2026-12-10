@@ -25,6 +25,9 @@ text, count = pattern.subn(replacement, text, count=1)
 if count != 1:
     raise SystemExit("Could not safely patch RouteProfiles postinst")
 
+# The manager supplies its own LuCI frontend. Keeping luci-base and rpcd-mod-file
+# on the routing engine creates a recursive Kconfig dependency in the SDK.
+text = re.sub(r"^\\s*DEPENDS:=.*$", "  DEPENDS:=+libuci +nftables +dnsmasq-full +ca-bundle", text, count=1, flags=re.M)
 # Hide the upstream RouteProfiles LuCI page: AWG Route Manager is the single
 # user-facing interface; RouteProfiles remains the routing engine underneath.
 text = "\n".join(
