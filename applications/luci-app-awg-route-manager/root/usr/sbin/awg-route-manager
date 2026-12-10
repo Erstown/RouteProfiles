@@ -1,0 +1,283 @@
+#!/bin/sh
+# AWG Route Manager: LuCI wrapper around RouteProfiles + RunetFreedom DAT files.
+# Full DAT files are processed in /tmp; only selected text lists are kept on flash.
+set -eu
+
+CONFIG="awg-route-manager"
+PROFILE_ID="awg-route-manager"
+PROFILE_DIR="/etc/route-profiles/profiles"
+PROFILE_FILE="$PROFILE_DIR/$PROFILE_ID.toml"
+CRON_LINE="0 */6 * * * /bin/sh /usr/sbin/awg-route-manager update >/dev/null 2>&1"
+DATA_DIR="/etc/awg-route-manager"
+LIST_DIR="$DATA_DIR/lists"
+TMP_DIR="/tmp/awg-route-manager"
+GEO_URL="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat"
+IP_URL="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat"
+
+get_main() {
+	uci -q get "$CONFIG.main.$1" 2>/dev/null || true
+}
+
+fail() {
+	echo "Ошибка: $*" >&2
+	exit 1
+}
+
+check_conflicts() {
+	if pgrep -f '[f]orkop' >/dev/null 2>&1; then
+		fail "обнаружен работающий ForkOp. Остановите его перед применением профиля."
+	fi
+	if pgrep -f '[p]br' >/dev/null 2>&1; then
+		fail "обнаружен работающий PBR. Остановите его перед применением профиля."
+	fi
+}
+
+validate_category() {
+	case "$1" in
+		''|*[!a-zA-Z0-9_-]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+category_sections() {
+	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=category$/\1/p"
+}
+
+exception_sections() {
+	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=exception$/\1/p"
+}
+
+validate_exception() {
+	case "$1" in
+		''|*[!a-zA-Z0-9._:/-]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+make_manifest() {
+	manifest="$TMP_DIR/categories"
+	: > "$manifest"
+	for section in $(category_sections); do
+		kind="$(uci -q get "$CONFIG.$section.kind" || true)"
+		name="$(uci -q get "$CONFIG.$section.name" || true)"
+		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
+		route="$(uci -q get "$CONFIG.$section.route" || echo direct)"
+		[ "$enabled" = "1" ] || continue
+		[ "$route" = "direct" ] || continue
+		validate_category "$name" || fail "недопустимое имя категории: $name"
+		case "$kind" in
+			geosite|geoip) printf '%s|%s|%s\n' "$kind" "$name" "$section" >> "$manifest" ;;
+			*) fail "неизвестный тип геоданных: $kind" ;;
+		esac
+	done
+}
+
+make_exception_manifest() {
+	: > "$TMP_DIR/exceptions"
+	for section in $(exception_sections); do
+		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
+		[ "$enabled" = "1" ] || continue
+		kind="$(uci -q get "$CONFIG.$section.kind" || echo domain)"
+		value="$(uci -q get "$CONFIG.$section.value" || true)"
+		validate_exception "$value" || fail "недопустимое значение исключения: $value"
+		case "$kind" in
+			domain)
+				case "$value" in *[!a-zA-Z0-9._-]*) fail "недопустимый домен: $value" ;; esac
+				;;
+			ip)
+				case "$value" in *[!0-9a-fA-F:./]*) fail "недопустимый IP/CIDR: $value" ;; esac
+				;;
+			*) fail "неизвестный тип исключения: $kind" ;;
+		esac
+		printf '%s\n' "$value" >> "$TMP_DIR/exceptions"
+	done
+}
+
+fetch_url() {
+	url="$1"
+	out="$2"
+	if uclient-fetch -q -O "$out" "$url"; then
+		return 0
+	fi
+	case "$url" in
+		https://raw.githubusercontent.com/*)
+			rest="${url#https://raw.githubusercontent.com/}"
+			owner="${rest%%/*}"; rest="${rest#*/}"
+			repo="${rest%%/*}"; rest="${rest#*/}"
+			ref="${rest%%/*}"; path="${rest#*/}"
+			mirror="https://cdn.jsdelivr.net/gh/$owner/$repo@$ref/$path"
+			uclient-fetch -q -O "$out" "$mirror"
+			;;
+		*) return 1 ;;
+	esac
+}
+
+fetch_verified() {
+	url="$1"
+	name="$2"
+	tmp="$TMP_DIR/$name"
+	sumfile="$TMP_DIR/$name.sha256sum"
+	fetch_url "$url" "$tmp" || fail "не удалось загрузить $name"
+	fetch_url "$url.sha256sum" "$sumfile" || fail "не удалось загрузить SHA-256 для $name"
+	expected="$(awk 'NR==1 {print $1}' "$sumfile")"
+	case "$expected" in
+		*[!0-9a-fA-F]*|'') fail "некорректная контрольная сумма $name" ;;
+	esac
+	[ "${#expected}" -eq 64 ] || fail "некорректная длина SHA-256 для $name"
+	actual="$(sha256sum "$tmp" | awk '{print $1}')"
+	[ "$actual" = "$expected" ] || fail "SHA-256 не совпадает для $name"
+	echo "Проверка SHA-256 пройдена: $name"
+}
+
+update_lists() {
+	command -v route-profiles-geoextract >/dev/null 2>&1 || fail "не найден route-profiles-geoextract; проверьте установку route-profiles"
+	mkdir -p "$TMP_DIR" "$DATA_DIR"
+	chmod 700 "$TMP_DIR"
+	make_manifest
+	new_dir="$TMP_DIR/lists.new"
+	rm -rf "$new_dir"
+	mkdir -p "$new_dir"
+
+	for kind in geosite geoip; do
+		if grep -q "^$kind|" "$TMP_DIR/categories"; then
+			if [ "$kind" = "geosite" ]; then
+				fetch_verified "$GEO_URL" geosite.dat
+				dat="$TMP_DIR/geosite.dat"
+			else
+				fetch_verified "$IP_URL" geoip.dat
+				dat="$TMP_DIR/geoip.dat"
+			fi
+
+			while IFS='|' read -r entry_kind name section; do
+				[ "$entry_kind" = "$kind" ] || continue
+				out="$new_dir/$section.txt"
+				echo "Извлечение $kind:$name"
+				route-profiles-geoextract "$kind-dat" "$dat" "$name" > "$out.tmp" || fail "не удалось извлечь $kind:$name"
+				[ -s "$out.tmp" ] || fail "категория $kind:$name оказалась пустой"
+				sort -u "$out.tmp" > "$out"
+				rm -f "$out.tmp"
+				echo "  записано строк: $(wc -l < "$out" | tr -d ' ')"
+			done < "$TMP_DIR/categories"
+			rm -f "$dat" "$dat.sha256sum"
+		fi
+	done
+
+	old_dir="$TMP_DIR/lists.old"
+	rm -rf "$old_dir"
+	[ ! -d "$LIST_DIR" ] || mv "$LIST_DIR" "$old_dir"
+	if ! mv "$new_dir" "$LIST_DIR"; then
+		[ ! -d "$old_dir" ] || mv "$old_dir" "$LIST_DIR"
+		fail "не удалось заменить списки; предыдущая версия восстановлена"
+	fi
+	rm -rf "$old_dir"
+	echo "Списки RunetFreedom обновлены."
+}
+
+enable_automation() {
+	[ -f /etc/crontabs/root ] || touch /etc/crontabs/root
+	grep -vF '/bin/sh /usr/sbin/awg-route-manager update' /etc/crontabs/root > /etc/crontabs/root.new 2>/dev/null || true
+	echo "$CRON_LINE" >> /etc/crontabs/root.new
+	mv /etc/crontabs/root.new /etc/crontabs/root
+	/etc/init.d/cron restart 2>/dev/null || true
+	/etc/init.d/route-profiles enable 2>/dev/null || true
+}
+
+activate_profile() {
+	route-profiles apply "$PROFILE_FILE"
+	uci -q set "route-profiles.settings.active=$PROFILE_ID"
+	uci -q commit route-profiles
+	enable_automation
+}
+
+write_profile() {
+	awg="$(get_main awg_interface)"
+	[ -n "$awg" ] || fail "не указан интерфейс AmneziaWG в LuCI"
+	ip link show dev "$awg" >/dev/null 2>&1 || fail "интерфейс $awg не найден или не поднят"
+
+	mkdir -p "$PROFILE_DIR"
+	tmp="$PROFILE_FILE.tmp"
+	cat > "$tmp" <<EOF
+name = "AWG Route Manager"
+description = "Весь трафик через AmneziaWG; выбранные категории и исключения — DIRECT"
+
+[route]
+type = "interface"
+device = "$awg"
+endpoint_via = "wan"
+
+[dns]
+via = "tunnel"
+device = "$awg"
+servers = ["1.1.1.1", "8.8.8.8"]
+
+EOF
+
+	make_manifest
+	make_exception_manifest
+	list_count="$(wc -l < "$TMP_DIR/categories" | tr -d ' ')"
+	exception_count="$(wc -l < "$TMP_DIR/exceptions" | tr -d ' ')"
+	if [ "$list_count" -gt 0 ] || [ "$exception_count" -gt 0 ]; then
+		cat >> "$tmp" <<'EOF'
+[selective.runetfreedom]
+enabled = true
+device = "wan"
+EOF
+		if [ "$exception_count" -gt 0 ]; then
+			printf 'domains = [\n' >> "$tmp"
+			while IFS= read -r value; do
+				[ -n "$value" ] || continue
+				printf '  "%s",\n' "$value" >> "$tmp"
+			done < "$TMP_DIR/exceptions"
+			printf ']\n' >> "$tmp"
+		fi
+		if [ "$list_count" -gt 0 ]; then
+			printf 'lists = [\n' >> "$tmp"
+			while IFS='|' read -r kind name section; do
+				[ -n "$section" ] || continue
+				list_file="$LIST_DIR/$section.txt"
+				[ -s "$list_file" ] || fail "список $kind:$name не найден; сначала обновите геоданные"
+				printf '  "%s",\n' "$list_file" >> "$tmp"
+			done < "$TMP_DIR/categories"
+			printf ']\n' >> "$tmp"
+		fi
+	fi
+	mv "$tmp" "$PROFILE_FILE"
+	echo "Профиль подготовлен: $PROFILE_FILE"
+}
+
+case "${1:-}" in
+	apply)
+		check_conflicts
+		mkdir -p "$TMP_DIR"
+		make_manifest
+		need_update=0
+		while IFS='|' read -r kind name section; do
+			[ -n "$section" ] || continue
+			[ -s "$LIST_DIR/$section.txt" ] || need_update=1
+		done < "$TMP_DIR/categories"
+		[ "$need_update" -eq 0 ] || update_lists
+		write_profile
+		activate_profile
+		;;
+	update)
+		check_conflicts
+		update_lists
+		write_profile
+		activate_profile
+		;;
+	status)
+		echo "AWG Route Manager"
+		echo "Сохранённые списки:"
+		if [ -d "$LIST_DIR" ]; then
+			ls -lh "$LIST_DIR" 2>/dev/null || true
+		else
+			echo "  пока нет"
+		fi
+		echo
+		route-profiles status
+		;;
+	*)
+		echo "Использование: $0 {apply|update|status}"
+		exit 2
+		;;
+esac
