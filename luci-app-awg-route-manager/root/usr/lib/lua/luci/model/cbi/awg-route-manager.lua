@@ -32,6 +32,22 @@ route:value("direct", "DIRECT")
 route:value("awg", "AmneziaWG")
 route.default = "direct"
 
+local exceptions = m:section(TypedSection, "exception", translate("Собственные исключения DIRECT"),
+	translate("Домены, IP-адреса и подсети, которые должны обходить VPN."))
+exceptions.addremove = true
+exceptions.anonymous = false
+exceptions.sortable = true
+
+local exception_kind = exceptions:option(ListValue, "kind", translate("Тип"))
+exception_kind:value("domain", translate("Домен"))
+exception_kind:value("ip", "IP / CIDR")
+
+local exception_value = exceptions:option(Value, "value", translate("Значение"))
+exception_value.placeholder = "example.com или 203.0.113.0/24"
+
+local exception_enabled = exceptions:option(Flag, "enabled", translate("Включено"))
+exception_enabled.default = "1"
+
 local actions = m:section(SimpleSection, translate("Управление"))
 local apply = actions:option(Button, "_apply", translate("Применить маршрутизацию"))
 apply.inputtitle = translate("Применить")
