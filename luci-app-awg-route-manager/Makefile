@@ -37,7 +37,7 @@ define Package/luci-app-awg-route-manager/prerm
 #!/bin/sh
 if [ -z "${IPKG_INSTROOT}" ]; then
 	/etc/init.d/route-profiles disable 2>/dev/null || true
-	/usr/bin/route-profiles apply direct >/dev/null 2>&1 || true
+	/usr/bin/route-profiles teardown >/dev/null 2>&1 || true
 	if [ -f /etc/crontabs/root ]; then
 		grep -vF '/bin/sh /usr/sbin/awg-route-manager update' /etc/crontabs/root > /etc/crontabs/root.new 2>/dev/null || true
 		mv /etc/crontabs/root.new /etc/crontabs/root
