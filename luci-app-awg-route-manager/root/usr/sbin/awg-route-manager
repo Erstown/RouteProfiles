@@ -1,71 +1,114 @@
 #!/bin/sh
-# AWG Route Manager - geodata updater prototype.
-# Downloads and verifies DAT files only; routing is deliberately not activated yet.
+# AWG Route Manager: Russian LuCI wrapper around the RouteProfiles routing engine.
 set -eu
 
-CONFIG="awg-route-manager.main"
-DATA_DIR="/etc/awg-route-manager"
-TMP_DIR="/tmp/awg-route-manager-update"
-LOG_TAG="awg-route-manager"
+CONFIG="awg-route-manager"
+PROFILE_ID="awg-route-manager"
+PROFILE_DIR="/etc/route-profiles/profiles"
+PROFILE_FILE="$PROFILE_DIR/$PROFILE_ID.toml"
 
-get_config() {
-	uci -q get "$CONFIG.$1" 2>/dev/null || true
+get_main() {
+	uci -q get "$CONFIG.main.$1" 2>/dev/null || true
 }
 
-fetch_verified() {
-	url="$1"
-	sum_url="$2"
-	name="$3"
-	tmp="$TMP_DIR/$name"
-	sumfile="$TMP_DIR/$name.sha256sum"
+fail() {
+	echo "Ошибка: $*" >&2
+	exit 1
+}
 
-	[ -n "$url" ] && [ -n "$sum_url" ] || {
-		logger -t "$LOG_TAG" "Не задан URL для $name"
-		return 1
-	}
+check_conflicts() {
+	if pgrep -f '[f]orkop' >/dev/null 2>&1; then
+		fail "обнаружен работающий ForkOp. Остановите его перед применением профиля."
+	fi
+	if pgrep -f '[p]br' >/dev/null 2>&1; then
+		fail "обнаружен работающий PBR. Остановите его перед применением профиля."
+	fi
+}
 
-	uclient-fetch -q -O "$tmp" "$url"
-	uclient-fetch -q -O "$sumfile" "$sum_url"
-
-	expected="$(awk 'NR==1 {print $1}' "$sumfile")"
-	case "$expected" in
-		*[!0-9a-fA-F]*|'') logger -t "$LOG_TAG" "Некорректная контрольная сумма $name"; return 1 ;;
+validate_category() {
+	case "$1" in
+		''|*[!a-zA-Z0-9_-]*) return 1 ;;
+		*) return 0 ;;
 	esac
-	[ "${#expected}" -eq 64 ] || {
-		logger -t "$LOG_TAG" "Некорректная длина SHA-256 для $name"
-		return 1
-	}
+}
 
-	actual="$(sha256sum "$tmp" | awk '{print $1}')"
-	[ "$actual" = "$expected" ] || {
-		logger -t "$LOG_TAG" "Проверка SHA-256 не пройдена: $name"
-		return 1
-	}
-	mv "$tmp" "$DATA_DIR/$name.new"
-	mv "$DATA_DIR/$name.new" "$DATA_DIR/$name"
-	logger -t "$LOG_TAG" "Файл $name загружен и проверен"
+write_profile() {
+	awg="$(get_main awg_interface)"
+	[ -n "$awg" ] || fail "не указан интерфейс AmneziaWG в LuCI"
+	ip link show dev "$awg" >/dev/null 2>&1 || fail "интерфейс $awg не найден или не поднят"
+
+	mkdir -p "$PROFILE_DIR"
+	tmp="$PROFILE_FILE.tmp"
+	cat > "$tmp" <<EOF
+name = "AWG Route Manager"
+description = "Весь трафик через AmneziaWG; выбранные категории RunetFreedom — DIRECT"
+
+[route]
+type = "interface"
+device = "$awg"
+endpoint_via = "wan"
+
+[dns]
+via = "tunnel"
+device = "$awg"
+servers = ["1.1.1.1", "8.8.8.8"]
+
+EOF
+
+	direct_count=0
+	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=category$/\1/p" | while IFS= read -r section; do
+		kind="$(uci -q get "$CONFIG.$section.kind" || true)"
+		name="$(uci -q get "$CONFIG.$section.name" || true)"
+		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
+		route="$(uci -q get "$CONFIG.$section.route" || echo direct)"
+		[ "$enabled" = "1" ] || continue
+		[ "$route" = "direct" ] || continue
+		validate_category "$name" || fail "недопустимое имя категории: $name"
+		case "$kind" in
+			geosite) source="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat" ;;
+			geoip) source="https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat" ;;
+			*) fail "неизвестный тип геоданных: $kind" ;;
+		esac
+		if [ "$direct_count" -eq 0 ]; then
+			cat >> "$tmp" <<'EOF'
+[selective.runetfreedom]
+enabled = true
+device = "wan"
+lists = [
+EOF
+		fi
+		printf '  "%s:%s@%s",\n' "$kind" "$name" "$source" >> "$tmp"
+		direct_count=$((direct_count + 1))
+	done
+
+	# The while loop runs in a subshell; count actual generated list entries.
+	if grep -q '^\[selective.runetfreedom\]$' "$tmp"; then
+		printf ']\n' >> "$tmp"
+	fi
+	mv "$tmp" "$PROFILE_FILE"
+	echo "Профиль подготовлен: $PROFILE_FILE"
 }
 
 case "${1:-}" in
+	apply)
+		check_conflicts
+		write_profile
+		route-profiles apply "$PROFILE_FILE"
+		;;
 	update)
-		mkdir -p "$DATA_DIR" "$TMP_DIR"
-		chmod 700 "$TMP_DIR"
-		fetch_verified "$(get_config geosite_url)" "$(get_config geosite_sha256_url)" geosite.dat
-		fetch_verified "$(get_config geoip_url)" "$(get_config geoip_sha256_url)" geoip.dat
+		check_conflicts
+		route-profiles update
 		;;
 	status)
-		echo "Каталог геоданных: $DATA_DIR"
-		for f in geosite.dat geoip.dat; do
-			if [ -s "$DATA_DIR/$f" ]; then
-				echo "$f: загружен ($(du -h "$DATA_DIR/$f" | awk '{print $1}'))"
-			else
-				echo "$f: отсутствует"
-			fi
-		done
-		echo "Маршрутизация: пока не реализована в этой версии"
+		if command -v route-profiles >/dev/null 2>&1; then
+			route-profiles status
+		else
+			echo "Движок route-profiles не установлен"
+			exit 1
+		fi
 		;;
 	*)
-		echo "Использование: $0 {update|status}"
+		echo "Использование: $0 {apply|update|status}"
 		exit 2
 		;;
 esac
