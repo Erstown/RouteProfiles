@@ -8,11 +8,11 @@ s = makefile.read_text()
 s = s.replace("PKG_RELEASE:=1", "PKG_RELEASE:=2")
 s = s.replace(
     "DEPENDS:=+libuci +nftables +dnsmasq-full +rpcd-mod-file +luci-base +ca-bundle",
-    "DEPENDS:=+libuci +nftables +dnsmasq-full +rpcd-mod-file +luci-base +ca-bundle +ip-full +jsonfilter +wget-ssl"
+    "DEPENDS:=+libuci +nftables +dnsmasq-full +rpcd-mod-file +luci-base +ca-bundle +uclient-fetch"
 )
 s = s.replace(
     "PREBUILT_GEOEXTRACT:=$(CURDIR)/prebuilt/route-profiles-geoextract",
-    "PREBUILT_GEOEXTRACT:=$(TOPDIR)/package/route-profiles/prebuilt/route-profiles-geoextract"
+    "PREBUILT_GEOEXTRACT:=$(CURDIR)/prebuilt/route-profiles-geoextract"
 )
 makefile.write_text(s)
 
