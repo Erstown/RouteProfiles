@@ -59,13 +59,13 @@ local update = actions:option(Button, "_update", translate("Обновить г�
 update.inputtitle = translate("Загрузить и проверить")
 update.inputstyle = "apply"
 function update.write(self, section)
-	sys.call("/usr/sbin/awg-route-manager update >/tmp/awg-route-manager-update.log 2>&1")
+	sys.call("/bin/sh /usr/sbin/awg-route-manager update >/tmp/awg-route-manager-update.log 2>&1")
 end
 
 local status = actions:option(DummyValue, "_status", translate("Состояние файлов"))
 status.rawhtml = true
 function status.cfgvalue(self, section)
-	local output = sys.exec("/usr/sbin/awg-route-manager status 2>&1")
+	local output = sys.exec("/bin/sh /usr/sbin/awg-route-manager status 2>&1")
 	return "<pre>" .. util.pcdata(output) .. "</pre>"
 end
 
