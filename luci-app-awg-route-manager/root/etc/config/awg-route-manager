@@ -1,7 +1,5 @@
 config main 'main'
 	option awg_interface ''
-	option data_source 'runetfreedom'
-	option update_interval '6'
 
 config category 'geosite_ru_blocked'
 	option kind 'geosite'
