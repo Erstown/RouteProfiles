@@ -43,6 +43,17 @@ category_sections() {
 	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=category$/\1/p"
 }
 
+exception_sections() {
+	uci -q show "$CONFIG" | sed -n "s/^$CONFIG\.\([^=]*\)=exception$/\1/p"
+}
+
+validate_exception() {
+	case "$1" in
+		''|*[!a-zA-Z0-9._:/-]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
 make_manifest() {
 	manifest="$TMP_DIR/categories"
 	: > "$manifest"
@@ -58,6 +69,17 @@ make_manifest() {
 			geosite|geoip) printf '%s|%s|%s\n' "$kind" "$name" "$section" >> "$manifest" ;;
 			*) fail "неизвестный тип геоданных: $kind" ;;
 		esac
+	done
+}
+
+make_exception_manifest() {
+	: > "$TMP_DIR/exceptions"
+	for section in $(exception_sections); do
+		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
+		[ "$enabled" = "1" ] || continue
+		value="$(uci -q get "$CONFIG.$section.value" || true)"
+		validate_exception "$value" || fail "недопустимое значение исключения: $value"
+		printf '%s\n' "$value" >> "$TMP_DIR/exceptions"
 	done
 }
 
@@ -166,7 +188,7 @@ write_profile() {
 	tmp="$PROFILE_FILE.tmp"
 	cat > "$tmp" <<EOF
 name = "AWG Route Manager"
-description = "Весь трафик через AmneziaWG; выбранные категории RunetFreedom — DIRECT"
+description = "Весь трафик через AmneziaWG; выбранные категории и исключения — DIRECT"
 
 [route]
 type = "interface"
@@ -180,31 +202,34 @@ servers = ["1.1.1.1", "8.8.8.8"]
 
 EOF
 
-	direct_count=0
-	for section in $(category_sections); do
-		kind="$(uci -q get "$CONFIG.$section.kind" || true)"
-		name="$(uci -q get "$CONFIG.$section.name" || true)"
-		enabled="$(uci -q get "$CONFIG.$section.enabled" || echo 0)"
-		route="$(uci -q get "$CONFIG.$section.route" || echo direct)"
-		[ "$enabled" = "1" ] || continue
-		[ "$route" = "direct" ] || continue
-		validate_category "$name" || fail "недопустимое имя категории: $name"
-		list_file="$LIST_DIR/$section.txt"
-		[ -s "$list_file" ] || fail "список $kind:$name не найден; сначала обновите геоданные"
-		if [ "$direct_count" -eq 0 ]; then
-			cat >> "$tmp" <<'EOF'
+	make_manifest
+	make_exception_manifest
+	list_count="$(wc -l < "$TMP_DIR/categories" | tr -d ' ')"
+	exception_count="$(wc -l < "$TMP_DIR/exceptions" | tr -d ' ')"
+	if [ "$list_count" -gt 0 ] || [ "$exception_count" -gt 0 ]; then
+		cat >> "$tmp" <<'EOF'
 [selective.runetfreedom]
 enabled = true
 device = "wan"
-lists = [
 EOF
+		if [ "$exception_count" -gt 0 ]; then
+			printf 'domains = [\n' >> "$tmp"
+			while IFS= read -r value; do
+				[ -n "$value" ] || continue
+				printf '  "%s",\n' "$value" >> "$tmp"
+			done < "$TMP_DIR/exceptions"
+			printf ']\n' >> "$tmp"
 		fi
-		printf '  "%s",\n' "$list_file" >> "$tmp"
-		direct_count=$((direct_count + 1))
-	done
-
-	if [ "$direct_count" -gt 0 ]; then
-		printf ']\n' >> "$tmp"
+		if [ "$list_count" -gt 0 ]; then
+			printf 'lists = [\n' >> "$tmp"
+			while IFS='|' read -r kind name section; do
+				[ -n "$section" ] || continue
+				list_file="$LIST_DIR/$section.txt"
+				[ -s "$list_file" ] || fail "список $kind:$name не найден; сначала обновите геоданные"
+				printf '  "%s",\n' "$list_file" >> "$tmp"
+			done < "$TMP_DIR/categories"
+			printf ']\n' >> "$tmp"
+		fi
 	fi
 	mv "$tmp" "$PROFILE_FILE"
 	echo "Профиль подготовлен: $PROFILE_FILE"
@@ -213,6 +238,7 @@ EOF
 case "${1:-}" in
 	apply)
 		check_conflicts
+		mkdir -p "$TMP_DIR"
 		mkdir -p "$TMP_DIR"
 		make_manifest
 		need_update=0
