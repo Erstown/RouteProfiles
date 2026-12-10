@@ -122,3 +122,5 @@ data["luci-routeprofiles"]["description"] = "Доступ к командам у
 acl.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 print("Russian LuCI strings and OpenWrt 25.12 dependencies patched.")
+
+# Build trigger: OpenWrt 25.12.6 APK workflow.
