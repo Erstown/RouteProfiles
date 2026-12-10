@@ -7,6 +7,8 @@ CONFIG="awg-route-manager"
 PROFILE_ID="awg-route-manager"
 PROFILE_DIR="/etc/route-profiles/profiles"
 PROFILE_FILE="$PROFILE_DIR/$PROFILE_ID.toml"
+INIT="/etc/init.d/awg-route-manager"
+CRON_LINE="0 */6 * * * /bin/sh /usr/sbin/awg-route-manager update >/dev/null 2>&1"
 DATA_DIR="/etc/awg-route-manager"
 LIST_DIR="$DATA_DIR/lists"
 TMP_DIR="/tmp/awg-route-manager"
@@ -121,6 +123,22 @@ update_lists() {
 	echo "Списки RunetFreedom обновлены."
 }
 
+enable_automation() {
+	[ -f /etc/crontabs/root ] || touch /etc/crontabs/root
+	grep -vF '/bin/sh /usr/sbin/awg-route-manager update' /etc/crontabs/root > /etc/crontabs/root.new 2>/dev/null || true
+	echo "$CRON_LINE" >> /etc/crontabs/root.new
+	mv /etc/crontabs/root.new /etc/crontabs/root
+	/etc/init.d/cron restart 2>/dev/null || true
+	"$INIT" enable 2>/dev/null || true
+}
+
+activate_profile() {
+	route-profiles apply "$PROFILE_FILE"
+	uci -q set "route-profiles.settings.active=$PROFILE_ID"
+	uci -q commit route-profiles
+	enable_automation
+}
+
 write_profile() {
 	awg="$(get_main awg_interface)"
 	[ -n "$awg" ] || fail "не указан интерфейс AmneziaWG в LuCI"
@@ -186,13 +204,13 @@ case "${1:-}" in
 		done < "$TMP_DIR/categories"
 		[ "$need_update" -eq 0 ] || update_lists
 		write_profile
-		route-profiles apply "$PROFILE_FILE"
+		activate_profile
 		;;
 	update)
 		check_conflicts
 		update_lists
 		write_profile
-		route-profiles apply "$PROFILE_FILE"
+		activate_profile
 		;;
 	status)
 		echo "AWG Route Manager"
