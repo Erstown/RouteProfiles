@@ -6,6 +6,7 @@ on:
       - awg-route-manager
     paths:
       - "awg-route-manager/**"
+      - "patch_awg_routeprofiles.py"
       - "luci-app-awg-route-manager/**"
       - ".github/workflows/build-awg-route-manager.yml"
   workflow_dispatch:
@@ -29,6 +30,7 @@ jobs:
           git clone --depth 1 https://github.com/DillerOFire/route-profiles-luci.git upstream
           cp /tmp/patch_routeprofiles.py ./patch_routeprofiles.py
           python3 patch_routeprofiles.py
+          python3 patch_awg_routeprofiles.py
           test -f upstream/route-profiles/Makefile
           grep -q 'PKG_VERSION:=2.4.1' upstream/route-profiles/Makefile
           grep -q '+uclient-fetch' upstream/route-profiles/Makefile
