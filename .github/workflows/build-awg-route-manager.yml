@@ -54,6 +54,12 @@ jobs:
           test -x route-profiles/prebuilt/route-profiles-geoextract
           test -f luci-app-awg-route-manager/Makefile
 
+      - name: Check shell and patch syntax
+        run: |
+          set -euo pipefail
+          sh -n luci-app-awg-route-manager/root/usr/sbin/awg-route-manager
+          python3 -m py_compile patch_routeprofiles.py patch_awg_routeprofiles.py
+
       - name: Build APKs with OpenWrt 25.12.6 SDK
         uses: openwrt/gh-action-sdk@v9
         env:
