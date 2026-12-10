@@ -7,10 +7,6 @@ local m = Map("awg-route-manager", translate("Маршрутизация Amnezia
 local s = m:section(NamedSection, "main", "main", translate("Основные настройки"))
 s.addremove = false
 
-local enabled = s:option(Flag, "enabled", translate("Включить менеджер"))
-enabled.default = "0"
-enabled.rmempty = false
-
 local iface = s:option(Value, "awg_interface", translate("Интерфейс AmneziaWG"))
 iface.placeholder = "например, awg0"
 iface.description = translate("Укажите точное имя уже созданного интерфейса. Пакет не создаёт VPN-подключение.")
@@ -45,7 +41,7 @@ function apply.write(self, section)
 end
 
 local update = actions:option(Button, "_update", translate("Обновить геоданные"))
-update.inputtitle = translate("Обновить")
+update.inputtitle = translate("Обновить и применить")
 update.inputstyle = "reload"
 function update.write(self, section)
 	sys.call("/bin/sh /usr/sbin/awg-route-manager update >/tmp/awg-route-manager-update.log 2>&1")
