@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import re
+
+makefile = Path("upstream/route-profiles/Makefile")
+text = makefile.read_text()
+
+pattern = re.compile(
+    r"define Package/route-profiles/postinst\n.*?\nendef",
+    re.S,
+)
+replacement = '''define Package/route-profiles/postinst
+#!/bin/sh
+if [ -z "$${IPKG_INSTROOT}" ]; then
+\t# AWG Route Manager controls first activation and its own update schedule.
+\t# Do not apply RouteProfiles' default DIRECT profile during installation.
+\tmkdir -p /etc/route-profiles/profiles /etc/route-profiles/cache
+\t/etc/init.d/rpcd restart 2>/dev/null || true
+\t/etc/init.d/uhttpd restart 2>/dev/null || true
+fi
+exit 0
+endef'''
+
+text, count = pattern.subn(replacement, text, count=1)
+if count != 1:
+    raise SystemExit("Could not safely patch RouteProfiles postinst")
+
+makefile.write_text(text)
+print("Disabled automatic DIRECT activation; AWG Route Manager will activate routing after explicit apply.")
