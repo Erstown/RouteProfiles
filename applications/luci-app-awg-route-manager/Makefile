@@ -10,6 +10,10 @@ PKGARCH:=all
 
 include $(INCLUDE_DIR)/package.mk
 
+# This is a script/LuCI-only package; there is no upstream source tree to compile.
+define Build/Compile
+endef
+
 define Package/luci-app-awg-route-manager
   SECTION:=luci
   CATEGORY:=LuCI
