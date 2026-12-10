@@ -239,7 +239,6 @@ case "${1:-}" in
 	apply)
 		check_conflicts
 		mkdir -p "$TMP_DIR"
-		mkdir -p "$TMP_DIR"
 		make_manifest
 		need_update=0
 		while IFS='|' read -r kind name section; do
