@@ -25,6 +25,9 @@ text, count = pattern.subn(replacement, text, count=1)
 if count != 1:
     raise SystemExit("Could not safely patch RouteProfiles postinst")
 
+# Bump the engine package so APK upgrades replace the earlier standalone build.
+text = re.sub(r"(?m)^PKG_VERSION:=.*$", "PKG_VERSION:=2.4.2", text, count=1)
+text = re.sub(r"(?m)^PKG_RELEASE:=.*$", "PKG_RELEASE:=1", text, count=1)
 # The manager supplies its own LuCI frontend. Keeping luci-base and rpcd-mod-file
 # on the routing engine creates a recursive Kconfig dependency in the SDK.
 lines = text.splitlines()
