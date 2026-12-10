@@ -1,0 +1,71 @@
+#!/bin/sh
+# AWG Route Manager - geodata updater prototype.
+# Downloads and verifies DAT files only; routing is deliberately not activated yet.
+set -eu
+
+CONFIG="awg-route-manager.main"
+DATA_DIR="/etc/awg-route-manager"
+TMP_DIR="/tmp/awg-route-manager-update"
+LOG_TAG="awg-route-manager"
+
+get_config() {
+	uci -q get "$CONFIG.$1" 2>/dev/null || true
+}
+
+fetch_verified() {
+	url="$1"
+	sum_url="$2"
+	name="$3"
+	tmp="$TMP_DIR/$name"
+	sumfile="$TMP_DIR/$name.sha256sum"
+
+	[ -n "$url" ] && [ -n "$sum_url" ] || {
+		logger -t "$LOG_TAG" "Не задан URL для $name"
+		return 1
+	}
+
+	uclient-fetch -q -O "$tmp" "$url"
+	uclient-fetch -q -O "$sumfile" "$sum_url"
+
+	expected="$(awk 'NR==1 {print $1}' "$sumfile")"
+	case "$expected" in
+		*[!0-9a-fA-F]*|'') logger -t "$LOG_TAG" "Некорректная контрольная сумма $name"; return 1 ;;
+	esac
+	[ "${#expected}" -eq 64 ] || {
+		logger -t "$LOG_TAG" "Некорректная длина SHA-256 для $name"
+		return 1
+	}
+
+	actual="$(sha256sum "$tmp" | awk '{print $1}')"
+	[ "$actual" = "$expected" ] || {
+		logger -t "$LOG_TAG" "Проверка SHA-256 не пройдена: $name"
+		return 1
+	}
+	mv "$tmp" "$DATA_DIR/$name.new"
+	mv "$DATA_DIR/$name.new" "$DATA_DIR/$name"
+	logger -t "$LOG_TAG" "Файл $name загружен и проверен"
+}
+
+case "${1:-}" in
+	update)
+		mkdir -p "$DATA_DIR" "$TMP_DIR"
+		chmod 700 "$TMP_DIR"
+		fetch_verified "$(get_config geosite_url)" "$(get_config geosite_sha256_url)" geosite.dat
+		fetch_verified "$(get_config geoip_url)" "$(get_config geoip_sha256_url)" geoip.dat
+		;;
+	status)
+		echo "Каталог геоданных: $DATA_DIR"
+		for f in geosite.dat geoip.dat; do
+			if [ -s "$DATA_DIR/$f" ]; then
+				echo "$f: загружен ($(du -h "$DATA_DIR/$f" | awk '{print $1}'))"
+			else
+				echo "$f: отсутствует"
+			fi
+		done
+		echo "Маршрутизация: пока не реализована в этой версии"
+		;;
+	*)
+		echo "Использование: $0 {update|status}"
+		exit 2
+		;;
+esac
