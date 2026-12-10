@@ -1,0 +1,81 @@
+name: Build RouteProfiles APK for AW1000
+
+on:
+  push:
+    branches:
+      - aw1000-openwrt-25.12.6
+    paths:
+      - "patch_routeprofiles.py"
+      - ".github/workflows/build-openwrt-25.12-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: OpenWrt 25.12.6 / aarch64_cortex-a53
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get repository
+        uses: actions/checkout@v4
+
+      - name: Get upstream RouteProfiles source
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/DillerOFire/route-profiles-luci.git upstream
+
+      - name: Apply OpenWrt 25.12 and Russian UI patches
+        run: |
+          set -euo pipefail
+          python3 patch_routeprofiles.py
+          test -f upstream/route-profiles/Makefile
+          grep -q 'PKG_VERSION:=2.4.1' upstream/route-profiles/Makefile
+          grep -q '+uclient-fetch' upstream/route-profiles/Makefile
+
+      - name: Cross-compile geoextract for aarch64 musl
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/upstream/route-profiles/geoextract:/home/rust/src" \
+            -w /home/rust/src \
+            messense/rust-musl-cross:aarch64-musl \
+            cargo build --release --offline --target aarch64-unknown-linux-musl
+          test -x upstream/route-profiles/geoextract/target/aarch64-unknown-linux-musl/release/route-profiles-geoextract
+
+      - name: Stage package and native helper
+        run: |
+          set -euo pipefail
+          cp -a upstream/route-profiles route-profiles
+          mkdir -p route-profiles/prebuilt
+          install -m 0755 \
+            upstream/route-profiles/geoextract/target/aarch64-unknown-linux-musl/release/route-profiles-geoextract \
+            route-profiles/prebuilt/route-profiles-geoextract
+          test -x route-profiles/prebuilt/route-profiles-geoextract
+
+      - name: Build APK with OpenWrt 25.12.6 SDK
+        uses: openwrt/gh-action-sdk@v9
+        env:
+          ARCH: aarch64_cortex-a53-25.12.6
+          FEEDNAME: routeprofiles
+          PACKAGES: route-profiles
+          NO_REFRESH_CHECK: 1
+          NO_SHFMT_CHECK: 1
+          V: s
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find bin/packages -type f -name 'route-profiles-*.apk' -exec cp -v {} dist/ \;
+          test -n "$(find dist -type f -name '*.apk' -print -quit)"
+          file dist/*.apk
+          sha256sum dist/*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: route-profiles-openwrt-25.12.6-aarch64_cortex-a53
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
